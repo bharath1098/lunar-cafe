@@ -33,7 +33,7 @@ declare global {
   var __lunarSchemaVersion: number | undefined;
 }
 
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 7;
 
 /** True when TURSO_DATABASE_URL points at a remote Turso DB (Vercel / prod). */
 export function isRemoteTurso() {
@@ -67,7 +67,8 @@ CREATE TABLE IF NOT EXISTS settings (
   hours_start TEXT NOT NULL DEFAULT '11:00',
   hours_end TEXT NOT NULL DEFAULT '23:30',
   hours_end_override TEXT,
-  hours_end_override_date TEXT
+  hours_end_override_date TEXT,
+  menu_seed_version INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS tables (
@@ -104,6 +105,7 @@ CREATE TABLE IF NOT EXISTS menu_items (
   discount_price REAL,
   available INTEGER NOT NULL,
   image TEXT,
+  history_json TEXT,
   sort_order INTEGER NOT NULL
 );
 
@@ -273,6 +275,8 @@ const COLUMN_MIGRATIONS = [
   "ALTER TABLE settings ADD COLUMN hours_end TEXT NOT NULL DEFAULT '23:30'",
   "ALTER TABLE settings ADD COLUMN hours_end_override TEXT",
   "ALTER TABLE settings ADD COLUMN hours_end_override_date TEXT",
+  "ALTER TABLE settings ADD COLUMN menu_seed_version INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE menu_items ADD COLUMN history_json TEXT",
   "ALTER TABLE sessions ADD COLUMN auto_closed_at TEXT",
   "ALTER TABLE sessions ADD COLUMN settlement_pending INTEGER",
   "ALTER TABLE order_lines ADD COLUMN taken_by_staff_id TEXT",
@@ -554,6 +558,7 @@ export async function readStore(): Promise<CafeStore | null> {
     hoursEnd: textOpt(settings.hours_end) || CAFE.hoursEnd,
     hoursEndOverride: textOpt(settings.hours_end_override),
     hoursEndOverrideDate: textOpt(settings.hours_end_override_date),
+    menuSeedVersion: num(settings.menu_seed_version),
   };
 
   return {
@@ -594,6 +599,7 @@ export async function readStore(): Promise<CafeStore | null> {
         discountPrice: numOpt(row.discount_price),
         available: Number(row.available) === 1,
         image: textOpt(row.image),
+        history: parseJson<MenuItem["history"]>(row.history_json),
       }),
     ),
     sessions: sessionRows.map((row) =>
@@ -685,14 +691,14 @@ export async function writeStore(store: CafeStore) {
       loyalty_redeem_value, welcome_bonus_points, next_bill_number,
       next_token_number, business_day_start_hour,
       orders_open, allow_after_hours, hours_start, hours_end,
-      hours_end_override, hours_end_override_date
+      hours_end_override, hours_end_override_date, menu_seed_version
     ) VALUES (
       1, :cafe_id, :cgst_percent, :sgst_percent, :service_charge_percent,
       :loyalty_earn_per_rupees, :loyalty_points_per_earn, :loyalty_redeem_points,
       :loyalty_redeem_value, :welcome_bonus_points, :next_bill_number,
       :next_token_number, :business_day_start_hour,
       :orders_open, :allow_after_hours, :hours_start, :hours_end,
-      :hours_end_override, :hours_end_override_date
+      :hours_end_override, :hours_end_override_date, :menu_seed_version
     )`,
       args: {
         cafe_id: store.cafeId,
@@ -713,6 +719,7 @@ export async function writeStore(store: CafeStore) {
         hours_end: settings.hoursEnd || CAFE.hoursEnd,
         hours_end_override: nullable(settings.hoursEndOverride),
         hours_end_override_date: nullable(settings.hoursEndOverrideDate),
+        menu_seed_version: Number(settings.menuSeedVersion) || 0,
       },
     },
   ];
@@ -751,11 +758,11 @@ export async function writeStore(store: CafeStore) {
       sql: `INSERT INTO menu_items (
       id, category, name, description, price, variants_json, choices_json,
       is_veg, is_new, is_highlighted, discount_percent, discount_price,
-      available, image, sort_order
+      available, image, history_json, sort_order
     ) VALUES (
       :id, :category, :name, :description, :price, :variants_json, :choices_json,
       :is_veg, :is_new, :is_highlighted, :discount_percent, :discount_price,
-      :available, :image, :sort_order
+      :available, :image, :history_json, :sort_order
     )`,
       args: {
         id: item.id,
@@ -772,6 +779,7 @@ export async function writeStore(store: CafeStore) {
         discount_price: nullable(item.discountPrice),
         available: item.available ? 1 : 0,
         image: nullable(item.image),
+        history_json: jsonText(item.history),
         sort_order,
       },
     });

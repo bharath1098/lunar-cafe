@@ -77,7 +77,7 @@ export const EXPLORE: Explore[] = [
       { title: "Press", text: "Pressed until the cheese melts and the crust sets." },
       { title: "Slice", text: "Cut on the diagonal and served piping hot." },
     ],
-    categories: ["Sandwiches", "Breakfast Omelettes"],
+    categories: ["Sandwiches", "Breakfast Omelettes", "Breakfast Platters", "Panini", "Croissants"],
     gallery: m("sandwich", 3),
   },
   {
@@ -376,6 +376,9 @@ const CATEGORY_FLAVOUR: Record<string, string> = {
   "Non-Veg Starters": "burgers",
   Sandwiches: "sandwiches",
   "Breakfast Omelettes": "sandwiches",
+  "Breakfast Platters": "sandwiches",
+  Panini: "sandwiches",
+  Croissants: "sandwiches",
   Soups: "sandwiches",
   "Bubble Tea": "bubble-tea",
   "Green Teas": "bubble-tea",

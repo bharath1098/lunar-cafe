@@ -59,6 +59,7 @@ const POOLS = {
 
 const CATEGORY_POOL: Record<string, readonly string[]> = {
   "Breakfast Omelettes": POOLS.omelette,
+  "Breakfast Platters": POOLS.omelette,
   Soups: POOLS.soup,
   Salads: POOLS.salad,
   Appetizers: POOLS.fries,
@@ -66,12 +67,15 @@ const CATEGORY_POOL: Record<string, readonly string[]> = {
   "Non-Veg Starters": POOLS.chicken,
   Burgers: POOLS.burger,
   Sandwiches: POOLS.sandwich,
+  Panini: POOLS.sandwich,
+  Croissants: POOLS.sandwich,
   Pastas: POOLS.pasta,
   "Chef's Pasta": POOLS.pasta,
   Bowls: POOLS.noodles,
   "Indian Curries": POOLS.curry,
   Pizzas: POOLS.pizza,
   Mains: POOLS.chicken,
+  Platters: POOLS.chicken,
   "Indian Breads": POOLS.naan,
   Desserts: POOLS.dessert,
   "Hot Coffees": POOLS.coffee,

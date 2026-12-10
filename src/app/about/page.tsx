@@ -181,7 +181,7 @@ const DAY = [
   {
     time: "11:00 AM",
     title: "Doors open",
-    text: "Slow pours, fresh lattes and breakfast omelettes with toast and potato wedges.",
+    text: "Slow pours, fresh lattes and breakfast omelettes with toast and parsley butter.",
     icon: <Sunrise size={20} />,
   },
   {

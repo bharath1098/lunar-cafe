@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "menu:apply": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types --import ./scripts/register-ts.mjs scripts/apply-built-in-menu.mjs"
   },
   "dependencies": {
     "@libsql/client": "^0.18.0",

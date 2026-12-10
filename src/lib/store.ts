@@ -5,7 +5,7 @@ import { CAFE } from "./cafe";
 import { billableOrders, generateGroupCode } from "./bill";
 import { readStore, writeStore } from "./db";
 import { imageForMenuItem } from "./media";
-import { SEED_MENU } from "./menu-data";
+import { MENU_SEED_VERSION, SEED_MENU } from "./menu-data";
 import {
   assertAcceptingOrders,
   canonicalHm,
@@ -53,30 +53,69 @@ const DEFAULT_SETTINGS: AppSettings = {
   allowAfterHours: false,
   hoursStart: CAFE.hoursStart,
   hoursEnd: CAFE.hoursEnd,
+  menuSeedVersion: 0,
 };
 
 function buildTables(): CafeTable[] {
-  const indoor = Array.from({ length: 5 }, (_, i) => {
-    const n = i + 1;
+  const indoor = [
+    "D1 · 4",
+    "D2 · 4",
+    "D3 · 4",
+    "B3 · 4",
+    "B4 · 4",
+    "C1 · 4",
+    "B2 · 4",
+    "B5 · 4",
+    "C2 · 4",
+    "B1 · 4",
+    "B6 · 4",
+    "C3 · 4",
+    "C4 · 10",
+    "A2 · 3",
+    "A3 · 3",
+    "A4 · 4",
+    "A1 · 2",
+    "A5 · 4",
+  ];
+  const outdoor = ["D5 · 4", "D6 · 3", "D4 · 6"];
+  const row = (label: string, section: "indoor" | "outdoor", number: number): CafeTable => {
+    const code = label.split(" · ")[0].replace(/\s+/g, "");
     return {
-      id: `lunar-I${n}`,
-      label: `Lunar I${n}`,
-      section: "indoor" as const,
-      number: n,
+      id: `lunar-${code}`,
+      label,
+      section,
+      number,
       assignedWaiterId: null,
     };
-  });
-  const outdoor = Array.from({ length: 15 }, (_, i) => {
-    const n = i + 1;
-    return {
-      id: `lunar-O${n}`,
-      label: `Lunar O${n}`,
-      section: "outdoor" as const,
-      number: n,
-      assignedWaiterId: null,
-    };
-  });
-  return [...indoor, ...outdoor];
+  };
+  const tables = [
+    ...indoor.map((label, i) => row(label, "indoor", i + 1)),
+    ...outdoor.map((label, i) => row(label, "outdoor", i + 1)),
+  ];
+  tables.sort(compareTables);
+  const seen = { indoor: 0, outdoor: 0 };
+  for (const table of tables) {
+    seen[table.section] += 1;
+    table.number = seen[table.section];
+  }
+  return tables;
+}
+
+function tableSortCode(table: { id: string; label: string }): string {
+  const fromLabel = table.label.split("·")[0].trim().replace(/\s+/g, "");
+  return fromLabel || table.id.replace(/^lunar-/, "");
+}
+
+function compareTables(a: { id: string; label: string }, b: { id: string; label: string }): number {
+  const split = (code: string) => {
+    const match = code.match(/^([A-Za-z]+?)(\d+)$/);
+    if (!match) return { prefix: code.toLowerCase(), n: Number.MAX_SAFE_INTEGER };
+    return { prefix: match[1].toLowerCase(), n: Number(match[2]) };
+  };
+  const left = split(tableSortCode(a));
+  const right = split(tableSortCode(b));
+  if (left.prefix !== right.prefix) return left.prefix < right.prefix ? -1 : 1;
+  return left.n - right.n;
 }
 
 function buildStaff(): StaffUser[] {
@@ -142,7 +181,7 @@ function withImages(menu: CafeStore["menu"]) {
 function createSeedStore(): CafeStore {
   return {
     cafeId: CAFE.id,
-    settings: DEFAULT_SETTINGS,
+    settings: { ...DEFAULT_SETTINGS, menuSeedVersion: MENU_SEED_VERSION },
     tables: buildTables(),
     staff: buildStaff(),
     menu: withImages(SEED_MENU),
@@ -193,22 +232,23 @@ function normalizeSettings(settings: AppSettings): AppSettings {
     hoursEndOverrideDate: /^\d{4}-\d{2}-\d{2}$/.test(settings.hoursEndOverrideDate || "")
       ? settings.hoursEndOverrideDate
       : undefined,
+    menuSeedVersion: Number(settings.menuSeedVersion) || 0,
   };
 }
 
 async function loadStore(): Promise<CafeStore> {
   if (global.__lunarStore) {
     global.__lunarStore.settings = normalizeSettings(global.__lunarStore.settings);
-    global.__lunarStore.menu = withImages(global.__lunarStore.menu);
     global.__lunarStore.staffAlerts = global.__lunarStore.staffAlerts || [];
+    global.__lunarStore.menu = withImages(global.__lunarStore.menu);
     return global.__lunarStore;
   }
 
   const existing = await readStore();
   if (existing) {
     existing.settings = normalizeSettings(existing.settings);
-    existing.menu = withImages(existing.menu);
     existing.staffAlerts = existing.staffAlerts || [];
+    existing.menu = withImages(existing.menu);
     global.__lunarStore = existing;
     return existing;
   }
@@ -216,11 +256,11 @@ async function loadStore(): Promise<CafeStore> {
   const imported = importLegacyJson();
   const seed = imported ?? createSeedStore();
   seed.settings = normalizeSettings(seed.settings);
-  seed.menu = withImages(seed.menu);
   seed.staffAlerts = seed.staffAlerts || [];
+  seed.menu = withImages(seed.menu);
+  global.__lunarStore = seed;
   await writeStore(seed);
   if (imported) archiveLegacyJson();
-  global.__lunarStore = seed;
   return seed;
 }
 
@@ -395,6 +435,81 @@ export async function getStore(): Promise<CafeStore> {
   return store;
 }
 
+function menuKey(category: string, name: string) {
+  return `${category.trim().toLowerCase()}::${name.trim().toLowerCase()}`;
+}
+
+/** Copy the built-in menu into the saved database. Startup never does this. */
+export async function applyBuiltInMenu() {
+  const store = await loadStore();
+  const byKey = new Map(store.menu.map((item) => [menuKey(item.category, item.name), item]));
+  const usedIds = new Set(store.menu.map((item) => item.id));
+  const seen = new Set<string>();
+  const nextMenu: CafeStore["menu"] = [];
+  let updated = 0;
+  let added = 0;
+  let unchanged = 0;
+
+  for (const seed of withImages(SEED_MENU)) {
+    const key = menuKey(seed.category, seed.name);
+    seen.add(key);
+    const prev = byKey.get(key);
+    if (!prev) {
+      let id = seed.id;
+      while (usedIds.has(id)) id = `mi-${randomUUID().slice(0, 8)}`;
+      usedIds.add(id);
+      nextMenu.push({
+        ...seed,
+        id,
+        history: [
+          {
+            at: new Date().toISOString(),
+            by: "built-in-menu",
+            byName: "Built-in menu",
+            summary: "Added from the built-in menu",
+          },
+        ],
+      });
+      added += 1;
+      continue;
+    }
+
+    const merged = {
+      ...seed,
+      id: prev.id,
+      available: prev.available,
+      image: isCustomMenuImage(prev.image) ? prev.image : seed.image,
+      history: prev.history,
+    };
+    const summary = menuChangeSummary(prev, merged);
+    const choicesChanged =
+      JSON.stringify(prev.variants ?? null) !== JSON.stringify(seed.variants ?? null) ||
+      JSON.stringify(prev.choices ?? null) !== JSON.stringify(seed.choices ?? null);
+    const note = [summary, choicesChanged ? "Updated the options" : null].filter(Boolean).join(" · ");
+    if (note) {
+      merged.history = [
+        {
+          at: new Date().toISOString(),
+          by: "built-in-menu",
+          byName: "Built-in menu",
+          summary: note,
+        },
+        ...(prev.history || []),
+      ].slice(0, 20);
+      updated += 1;
+    } else {
+      unchanged += 1;
+    }
+    nextMenu.push(merged);
+  }
+
+  const kept = store.menu.filter((item) => !seen.has(menuKey(item.category, item.name)));
+  store.menu = [...nextMenu, ...kept];
+  store.settings.menuSeedVersion = MENU_SEED_VERSION;
+  await persist();
+  return { updated, added, unchanged, kept: kept.length };
+}
+
 export async function resetStore() {
   global.__lunarStore = createSeedStore();
   await persist();
@@ -405,7 +520,7 @@ export async function getPublicMenu() {
   const store = await loadStore();
   return store.menu
     .filter((m) => m.available)
-    .map(({ price: _p, variants, discountPercent, discountPrice, ...rest }) => ({
+    .map(({ price: _p, variants, discountPercent, discountPrice, history: _h, ...rest }) => ({
       ...rest,
       image: rest.image || imageForMenuItem(rest.name, rest.category),
       variants: variants?.map(({ price: _vp, ...v }) => v),
@@ -414,7 +529,7 @@ export async function getPublicMenu() {
 }
 
 export async function getFullMenu() {
-  return (await loadStore()).menu;
+  return (await loadStore()).menu.map(({ history: _h, ...item }) => item);
 }
 
 export async function getTables() {
@@ -1617,20 +1732,59 @@ export async function acknowledgeAllStaffAlerts(actor: string) {
   return { ok: true as const };
 }
 
+function menuChangeSummary(
+  prev: CafeStore["menu"][number] | undefined,
+  next: CafeStore["menu"][number],
+): string | null {
+  if (!prev) return "Added this dish";
+  const bits: string[] = [];
+  if (prev.name !== next.name) bits.push(`Name “${prev.name}” → “${next.name}”`);
+  if (prev.category !== next.category) bits.push(`Category ${prev.category} → ${next.category}`);
+  if (Number(prev.price) !== Number(next.price)) bits.push(`Price ₹${prev.price} → ₹${next.price}`);
+  if ((prev.description || "") !== (next.description || "")) bits.push("Updated the description");
+  if (Boolean(prev.isVeg) !== Boolean(next.isVeg)) bits.push(next.isVeg ? "Marked veg" : "Marked non-veg");
+  if (Boolean(prev.available) !== Boolean(next.available)) bits.push(next.available ? "Turned on" : "Turned off");
+  if ((prev.image || "") !== (next.image || "")) bits.push(next.image ? "Changed the photo" : "Removed the photo");
+  if (
+    (prev.discountPrice ?? null) !== (next.discountPrice ?? null) ||
+    (prev.discountPercent ?? null) !== (next.discountPercent ?? null)
+  ) {
+    bits.push("Updated the offer");
+  }
+  return bits.length ? bits.join(" · ") : null;
+}
+
 export async function upsertMenuItem(item: CafeStore["menu"][number], actor: string) {
   const store = await loadStore();
   const idx = store.menu.findIndex((m) => m.id === item.id);
-  if (idx >= 0) store.menu[idx] = item;
-  else store.menu.push(item);
-  await audit(actor, "menu_upsert", item.name);
+  const prev = idx >= 0 ? store.menu[idx] : undefined;
+  const { history: _clientHistory, ...fields } = item;
+  const summary = menuChangeSummary(prev, fields);
+  const editor = staffByEmail(store, actor);
+  const history = summary
+    ? [
+        {
+          at: new Date().toISOString(),
+          by: actor,
+          byName: editor?.name || actor,
+          summary,
+        },
+        ...(prev?.history || []),
+      ].slice(0, 20)
+    : prev?.history;
+  const next = { ...fields, history };
+  if (idx >= 0) store.menu[idx] = next;
+  else store.menu.push(next);
+  await audit(actor, "menu_upsert", summary ? `${next.name}: ${summary}` : next.name);
   await persist();
-  return item;
+  return next;
 }
 
 export async function deleteMenuItem(id: string, actor: string) {
   const store = await loadStore();
+  const prev = store.menu.find((m) => m.id === id);
   store.menu = store.menu.filter((m) => m.id !== id);
-  await audit(actor, "menu_delete", id);
+  await audit(actor, "menu_delete", prev?.name || id);
   await persist();
 }
 
@@ -1986,6 +2140,13 @@ function tableLabelFor(section: TableSection, number: number) {
   return `Lunar ${prefix}${number}`;
 }
 
+function floorCodeFromLabel(label: string): string | null {
+  const code = label.split("·")[0].trim().replace(/\s+/g, "");
+  if (!/^[A-Za-z][A-Za-z0-9]{0,20}$/.test(code)) return null;
+  if (/^[IO]\d+$/i.test(code)) return null;
+  return code;
+}
+
 export async function createTable(
   input: { section: TableSection; number?: number; label?: string },
   actor: string,
@@ -2003,22 +2164,21 @@ export async function createTable(
     throw new Error(`Table ${section === "indoor" ? "I" : "O"}${number} already exists`);
   }
 
-  const id = tableIdFor(section, number);
+  const label = String(input.label || "").trim();
+  const code = floorCodeFromLabel(label);
+  const id = code ? `lunar-${code}` : tableIdFor(section, number);
   if (store.tables.some((t) => t.id === id)) {
     throw new Error("Table already exists");
   }
   const table: CafeTable = {
     id,
-    label: String(input.label || "").trim() || tableLabelFor(section, number),
+    label: label || tableLabelFor(section, number),
     section,
     number,
     assignedWaiterId: null,
   };
   store.tables.push(table);
-  store.tables.sort((a, b) => {
-    if (a.section !== b.section) return a.section === "indoor" ? -1 : 1;
-    return a.number - b.number;
-  });
+  store.tables.sort(compareTables);
   await audit(actor, "table_created", table.id);
   await persist();
   return table;
@@ -2043,14 +2203,15 @@ export async function updateTable(
     const number =
       patch.number != null ? Math.floor(Number(patch.number)) : table.number;
     if (!Number.isFinite(number) || number < 1) throw new Error("Invalid table number");
-    const nextId = tableIdFor(section, number);
+    const keepFloorId = !/^lunar-[IO]\d+$/.test(table.id);
+    const nextId = keepFloorId ? table.id : tableIdFor(section, number);
     if (nextId !== table.id && store.tables.some((t) => t.id === nextId)) {
       throw new Error("Another table already uses that section/number");
     }
     table.section = section;
     table.number = number;
     table.id = nextId;
-    if (patch.label == null) table.label = tableLabelFor(section, number);
+    if (!keepFloorId && patch.label == null) table.label = tableLabelFor(section, number);
   }
 
   if (patch.label != null) {
@@ -2062,10 +2223,7 @@ export async function updateTable(
     table.assignedWaiterId = patch.assignedWaiterId;
   }
 
-  store.tables.sort((a, b) => {
-    if (a.section !== b.section) return a.section === "indoor" ? -1 : 1;
-    return a.number - b.number;
-  });
+  store.tables.sort(compareTables);
   await audit(actor, "table_updated", table.id);
   await persist();
   return table;

@@ -88,6 +88,18 @@ const RESERVATION_STATUS_ACTIONS: { id: ReservationStatus; label: string }[] = [
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+function formatMenuWhen(iso: string) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString("en-IN", {
+    day: "numeric",
+    month: "short",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: "Asia/Kolkata",
+  });
+}
+
 export default function StaffDashboard() {
   const router = useRouter();
   const [user, setUser] = useState<StaffUser | null>(null);
@@ -143,7 +155,6 @@ export default function StaffDashboard() {
   const [menuNotice, setMenuNotice] = useState("");
   const [menuBusy, setMenuBusy] = useState(false);
   const [menuFormOpen, setMenuFormOpen] = useState(false);
-  const menuFormRef = useRef<HTMLElement>(null);
   const menuImageInputRef = useRef<HTMLInputElement>(null);
   const [forceClose, setForceClose] = useState<{ sessionId: string; tableLabel: string } | null>(null);
   const [forceCloseReason, setForceCloseReason] = useState("");
@@ -195,6 +206,15 @@ export default function StaffDashboard() {
   const [extendUntil, setExtendUntil] = useState("");
   const [extendBusy, setExtendBusy] = useState(false);
   const [extendError, setExtendError] = useState("");
+
+  useEffect(() => {
+    if (!menuFormOpen) return;
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") resetMenuForm();
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [menuFormOpen]);
 
   useEffect(() => {
     const u = readStaffSession<StaffUser>();
@@ -802,9 +822,6 @@ export default function StaffDashboard() {
 
   function openMenuForm() {
     setMenuFormOpen(true);
-    requestAnimationFrame(() => {
-      menuFormRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    });
   }
 
   function beginAddMenu() {
@@ -1863,7 +1880,7 @@ export default function StaffDashboard() {
                     )}
                   >
                     <div className="table-tile-head">
-                      <strong className="table-tile-id">{t.id.replace("lunar-", "")}</strong>
+                      <strong className="table-tile-id">{t.label || t.id.replace("lunar-", "")}</strong>
                       <span className={clsx("neo-badge", s ? "neo-badge-gold" : "neo-badge-mint")}>
                         {s ? "Occupied" : "Free"}
                       </span>
@@ -1975,7 +1992,7 @@ export default function StaffDashboard() {
                   {editingTableId ? "Edit table" : "Add table"}
                 </h2>
                 <p className="muted" style={{ margin: "0.35rem 0 0", fontSize: "0.88rem" }}>
-                  Indoor tables use I numbers, outdoor use O. Leave number blank to auto-assign the next free one.
+                  Tables are listed A to Z. Leave number blank to auto-assign the next free one.
                 </p>
                 <div className="team-form-grid">
                   <NeoSelect
@@ -2032,7 +2049,7 @@ export default function StaffDashboard() {
                   )}
                 >
                   <div className="table-tile-head">
-                    <strong className="table-tile-id">{t.id.replace("lunar-", "")}</strong>
+                    <strong className="table-tile-id">{t.label || t.id.replace("lunar-", "")}</strong>
                     <div className="table-tile-badges">
                       <span
                         className={clsx(
@@ -2708,8 +2725,19 @@ export default function StaffDashboard() {
                 </NeoButton>
               </div>
               {menuFormOpen && (
-              <section className="team-form-card" ref={menuFormRef}>
-                <h2 className="h-display h-md" style={{ margin: 0 }}>
+              <div
+                className="menu-edit-backdrop"
+                role="presentation"
+                onClick={resetMenuForm}
+              >
+              <section
+                className="team-form-card menu-edit-dialog"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="menu-edit-title"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <h2 id="menu-edit-title" className="h-display h-md" style={{ margin: 0 }}>
                   {menuForm.id ? "Edit dish" : "Add dish"}
                 </h2>
                 <div className="team-form-grid">
@@ -2843,17 +2871,44 @@ export default function StaffDashboard() {
                     </div>
                   </div>
                 </div>
+                {menuForm.id && (dash.menu.find((m: { id?: string }) => m.id === menuForm.id)?.history || []).length > 0 && (
+                  <div className="menu-history">
+                    <span className="menu-image-label">History</span>
+                    <ul>
+                      {(dash.menu.find((m: { id?: string; history?: { at: string; by: string; byName?: string; summary: string }[] }) => m.id === menuForm.id)?.history || [])
+                        .slice(0, 8)
+                        .map((entry: { at: string; by: string; byName?: string; summary: string }) => (
+                          <li key={`${entry.at}-${entry.summary}`}>
+                            <strong>{entry.byName || entry.by}</strong>
+                            <span>{formatMenuWhen(entry.at)}</span>
+                            <em>{entry.summary}</em>
+                          </li>
+                        ))}
+                    </ul>
+                  </div>
+                )}
+                {menuNotice && <p className="order-notice">{menuNotice}</p>}
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                   <NeoButton disabled={menuBusy} onClick={saveMenuItem}>
                     {menuBusy ? "Saving…" : menuForm.id ? "Save dish" : "Add dish"}
                   </NeoButton>
+                  {menuForm.id && (
+                    <NeoButton
+                      variant="danger"
+                      disabled={menuBusy}
+                      onClick={() => removeMenuItem(menuForm.id, menuForm.name || "this dish")}
+                    >
+                      Delete
+                    </NeoButton>
+                  )}
                   <NeoButton variant="ghost" onClick={resetMenuForm}>
                     Cancel
                   </NeoButton>
                 </div>
               </section>
+              </div>
               )}
-              {menuNotice && <p className="order-notice">{menuNotice}</p>}
+              {!menuFormOpen && menuNotice && <p className="order-notice">{menuNotice}</p>}
 
               <div className="menu-controls">
                 <div className="menu-controls-left">
@@ -2945,6 +3000,12 @@ export default function StaffDashboard() {
                           {m.description && (
                             <p className="menu-item-desc muted">{m.description}</p>
                           )}
+                          {m.history?.[0] && (
+                            <p className="menu-item-history muted">
+                              {m.history[0].byName || m.history[0].by}
+                              {m.history[0].at ? ` · ${formatMenuWhen(m.history[0].at)}` : ""}
+                            </p>
+                          )}
                           <div className="menu-item-foot">
                             <span
                               className={clsx(
@@ -2967,7 +3028,7 @@ export default function StaffDashboard() {
                               >
                                 <Pencil size={15} />
                               </button>
-                              {menuFormOpen && menuForm.id === m.id && (
+                              {user.role === "owner" && (
                                 <button
                                   type="button"
                                   className="table-icon-btn danger"
@@ -3247,7 +3308,7 @@ export default function StaffDashboard() {
               {dash.tables.map((t: any) => (
                 <div key={t.id} className="table-tile" style={{ textAlign: "center", justifyItems: "center" }}>
                   <QrImage path={`/t/${t.id}`} />
-                  <strong>{t.id}</strong>
+                  <strong>{t.label || t.id.replace("lunar-", "")}</strong>
                   <span className="neo-badge neo-badge-ink">{t.section}</span>
                 </div>
               ))}

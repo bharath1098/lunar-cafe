@@ -39,6 +39,13 @@ export interface MenuVariant {
   price: number;
 }
 
+export interface MenuItemChange {
+  at: string;
+  by: string;
+  byName: string;
+  summary: string;
+}
+
 export interface MenuItem {
   id: string;
   category: string;
@@ -54,6 +61,8 @@ export interface MenuItem {
   discountPrice?: number;
   available: boolean;
   image?: string;
+  /** Newest first. Staff-only; stripped from the public menu. */
+  history?: MenuItemChange[];
 }
 
 export interface StaffUser {
@@ -257,6 +266,8 @@ export interface AppSettings {
   hoursEndOverrideDate?: string;
   /** HH:mm close time used only on hoursEndOverrideDate. */
   hoursEndOverride?: string;
+  /** Set when `npm run menu:apply` copies the built-in menu into this database. */
+  menuSeedVersion?: number;
 }
 
 export interface StaffAlert {
