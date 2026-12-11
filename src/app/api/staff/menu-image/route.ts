@@ -3,6 +3,7 @@ import path from "path";
 import { randomUUID } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { readStaffRequest } from "@/lib/staff-gate";
+import { isCafeAdmin } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +19,7 @@ export async function POST(req: NextRequest) {
   if (!session) {
     return NextResponse.json({ error: "Please sign in again" }, { status: 401 });
   }
-  if (session.role !== "owner") {
+  if (!isCafeAdmin(session.role)) {
     return NextResponse.json({ error: "Only the owner can upload dish photos" }, { status: 403 });
   }
 

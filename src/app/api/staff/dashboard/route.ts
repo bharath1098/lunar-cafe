@@ -110,7 +110,9 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({
     tables: store.tables,
-    staff: store.staff.map(({ password: _p, ...s }) => s),
+    staff: store.staff
+      .filter((s) => s.role !== "super_admin")
+      .map(({ password: _p, ...s }) => s),
     menu: store.menu,
     activeSessions,
     freeTables,

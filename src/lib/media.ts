@@ -58,8 +58,10 @@ const POOLS = {
 } as const;
 
 const CATEGORY_POOL: Record<string, readonly string[]> = {
-  "Breakfast Omelettes": POOLS.omelette,
-  "Breakfast Platters": POOLS.omelette,
+  "All Day Breakfast · Omelettes": POOLS.omelette,
+  "All Day Breakfast · Platters": POOLS.omelette,
+  "All Day Breakfast · Toasts": POOLS.sandwich,
+  "All Day Breakfast · French Toast": POOLS.sandwich,
   Soups: POOLS.soup,
   Salads: POOLS.salad,
   Appetizers: POOLS.fries,
@@ -78,6 +80,7 @@ const CATEGORY_POOL: Record<string, readonly string[]> = {
   Platters: POOLS.chicken,
   "Indian Breads": POOLS.naan,
   Desserts: POOLS.dessert,
+  "Plated Desserts": POOLS.dessert,
   "Hot Coffees": POOLS.coffee,
   "Hot Teas": POOLS.tea,
   "Green Teas": POOLS.tea,

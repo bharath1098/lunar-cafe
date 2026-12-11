@@ -55,7 +55,13 @@ import { billableOrders } from "@/lib/bill";
 import { CAFE_MEDIA } from "@/lib/media";
 import { formatMoney } from "@/lib/cafe";
 import { clearStaffSession, readStaffSession } from "@/lib/staff-session";
-import type { ReservationStatus, StaffRole, TableSection } from "@/lib/types";
+import {
+  isCafeAdmin,
+  staffRoleLabel,
+  type ReservationStatus,
+  StaffRole,
+  TableSection,
+} from "@/lib/types";
 
 const StatsDashboard = dynamic(() => import("@/components/StatsDashboard"), {
   ssr: false,
@@ -200,9 +206,16 @@ export default function StaffDashboard() {
   const [accountOpen, setAccountOpen] = useState(false);
   const [currentPassword, setCurrentPassword] = useState("");
   const [nextPassword, setNextPassword] = useState("");
+  const [forgotCurrentPassword, setForgotCurrentPassword] = useState(false);
   const [passwordMsg, setPasswordMsg] = useState("");
   const [passwordErr, setPasswordErr] = useState("");
   const [passwordBusy, setPasswordBusy] = useState(false);
+  const [resetStaff, setResetStaff] = useState<{ id: string; name: string } | null>(null);
+  const [resetPassword, setResetPassword] = useState("");
+  const [resetPasswordConfirm, setResetPasswordConfirm] = useState("");
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetErr, setResetErr] = useState("");
+  const [resetMsg, setResetMsg] = useState("");
   const [extendUntil, setExtendUntil] = useState("");
   const [extendBusy, setExtendBusy] = useState(false);
   const [extendError, setExtendError] = useState("");
@@ -496,7 +509,7 @@ export default function StaffDashboard() {
       { id: "stats", label: "Stats", icon: BarChart3, roles: ["owner"] },
       { id: "qrs", label: "Table QRs", icon: QrCode, roles: ["owner", "reception"] },
     ];
-    return all.filter((t) => t.roles.includes(user.role));
+    return all.filter((t) => user.role === "super_admin" || t.roles.includes(user.role));
   }, [user, dash]);
 
   if (!user || !dash) {
@@ -626,7 +639,7 @@ export default function StaffDashboard() {
       name: s.name,
       email: s.email,
       password: "",
-      role: s.role === "owner" ? "waiter" : s.role,
+      role: s.role === "super_admin" ? "waiter" : s.role,
     });
     setStaffNotice("");
     openStaffForm();
@@ -975,7 +988,7 @@ export default function StaffDashboard() {
       ? "Petpooja"
       : tabs.find((t) => t.id === tab)?.label || "Overview";
   const canTakeOrder =
-    user.role === "waiter" || user.role === "reception" || user.role === "owner";
+    user.role === "waiter" || user.role === "reception" || isCafeAdmin(user.role);
   const ordering = dash?.ordering as OrderingStatus | undefined;
   const cafeAcceptingOrders = ordering ? ordering.acceptingOrders : true;
   const billRequests: {
@@ -995,14 +1008,14 @@ export default function StaffDashboard() {
     assignedWaiterId: string | null;
   }[] = canTakeOrder ? dash.tableSwitchRequests || [] : [];
   const freeTables: { id: string; label: string }[] = dash.freeTables || [];
-  const canSettleBill = user.role === "owner" || user.role === "reception";
+  const canSettleBill = isCafeAdmin(user.role) || user.role === "reception";
   const canGenerateBill =
-    user.role === "waiter" || user.role === "reception" || user.role === "owner";
+    user.role === "waiter" || user.role === "reception" || isCafeAdmin(user.role);
   const canMarkPaid =
-    user.role === "waiter" || user.role === "reception" || user.role === "owner";
-  const canControlOrdering = user.role === "owner" || user.role === "reception";
+    user.role === "waiter" || user.role === "reception" || isCafeAdmin(user.role);
+  const canControlOrdering = isCafeAdmin(user.role) || user.role === "reception";
   const canSwitchTable =
-    user.role === "waiter" || user.role === "reception" || user.role === "owner";
+    user.role === "waiter" || user.role === "reception" || isCafeAdmin(user.role);
 
   async function approveGuestSwitch(sessionId: string) {
     if (!user) return;
@@ -1314,8 +1327,9 @@ export default function StaffDashboard() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "staff_change_password",
-          currentPassword,
+          currentPassword: forgotCurrentPassword ? "" : currentPassword,
           password: nextPassword,
+          forgotCurrent: forgotCurrentPassword,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -1330,11 +1344,75 @@ export default function StaffDashboard() {
       }
       setCurrentPassword("");
       setNextPassword("");
-      setPasswordMsg("Password updated.");
+      setForgotCurrentPassword(false);
+      setPasswordMsg("Password updated. Use it next time you sign in.");
     } catch {
       setPasswordErr("Could not update password");
     } finally {
       setPasswordBusy(false);
+    }
+  }
+
+  function openResetPassword(s: StaffUser) {
+    setResetStaff({ id: s.id, name: s.name });
+    setResetPassword("");
+    setResetPasswordConfirm("");
+    setResetErr("");
+    setResetMsg("");
+  }
+
+  function closeResetPassword() {
+    if (resetBusy) return;
+    setResetStaff(null);
+    setResetPassword("");
+    setResetPasswordConfirm("");
+    setResetErr("");
+    setResetMsg("");
+  }
+
+  async function saveResetPassword() {
+    if (!user || !resetStaff) return;
+    if (resetPassword.length < 6) {
+      setResetErr("Password must be at least 6 characters");
+      return;
+    }
+    if (resetPassword !== resetPasswordConfirm) {
+      setResetErr("New passwords do not match");
+      return;
+    }
+    setResetBusy(true);
+    setResetErr("");
+    setResetMsg("");
+    try {
+      const res = await fetch("/api/staff/action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "staff_update",
+          actor: user.email,
+          staffId: resetStaff.id,
+          patch: { password: resetPassword },
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401) {
+        clearStaffSession();
+        router.replace("/staff/login");
+        return;
+      }
+      if (!res.ok) {
+        setResetErr(data.error || "Could not reset password");
+        return;
+      }
+      setResetMsg(`New password set for ${resetStaff.name}.`);
+      setResetPassword("");
+      setResetPasswordConfirm("");
+      setStaffNotice(`Password reset for ${resetStaff.name}.`);
+      load();
+    } catch {
+      setResetErr("Could not reset password");
+    } finally {
+      setResetBusy(false);
     }
   }
 
@@ -1368,7 +1446,7 @@ export default function StaffDashboard() {
           </span>
           <div>
             <strong>{user.name}</strong>
-            <small>{user.role}</small>
+            <small>{staffRoleLabel(user.role)}</small>
           </div>
         </div>
         <div className="staff-mobile-actions">
@@ -1516,7 +1594,7 @@ export default function StaffDashboard() {
         <div className="staff-foot">
           <div className="staff-foot-user">
             <strong>{user.name}</strong>
-            <span>{user.role}</span>
+            <span>{staffRoleLabel(user.role)}</span>
           </div>
           <div className="staff-foot-actions" role="group" aria-label="Account actions">
             <Link href="/" className="staff-foot-icon" title="Public site" aria-label="Public site">
@@ -1531,7 +1609,7 @@ export default function StaffDashboard() {
             >
               <KeyRound size={18} />
             </button>
-            {user.role === "owner" && (
+            {isCafeAdmin(user.role) && (
               <button
                 type="button"
                 className={clsx("staff-foot-icon", tab === "petpooja" && "on")}
@@ -1542,7 +1620,7 @@ export default function StaffDashboard() {
                 <Store size={18} />
               </button>
             )}
-            {user.role === "owner" && (
+            {isCafeAdmin(user.role) && (
               <button
                 type="button"
                 className="staff-foot-icon"
@@ -1979,14 +2057,14 @@ export default function StaffDashboard() {
 
         {tab === "tables" && (
           <div className="tables-board">
-            {user.role === "owner" && (
+            {isCafeAdmin(user.role) && (
               <div className="tables-board-bar">
                 <NeoButton variant="ghost" className="btn-sm" onClick={beginAddTable}>
                   Add table
                 </NeoButton>
               </div>
             )}
-            {user.role === "owner" && tableFormOpen && (
+            {isCafeAdmin(user.role) && tableFormOpen && (
               <section className="team-form-card" ref={tableFormRef}>
                 <h2 className="h-display h-md" style={{ margin: 0 }}>
                   {editingTableId ? "Edit table" : "Add table"}
@@ -2193,7 +2271,7 @@ export default function StaffDashboard() {
                         </option>
                       ))}
                     </NeoSelect>
-                    {user.role === "owner" && (
+                    {isCafeAdmin(user.role) && (
                       <div className="table-tile-icons">
                         <button
                           type="button"
@@ -2322,7 +2400,7 @@ export default function StaffDashboard() {
           />
         )}
 
-        {tab === "petpooja" && user.role === "owner" && <PetpoojaGuide />}
+        {tab === "petpooja" && isCafeAdmin(user.role) && <PetpoojaGuide />}
 
         {tab === "kitchen" && (
           <div className="kitchen-board">
@@ -3028,7 +3106,7 @@ export default function StaffDashboard() {
                               >
                                 <Pencil size={15} />
                               </button>
-                              {user.role === "owner" && (
+                              {isCafeAdmin(user.role) && (
                                 <button
                                   type="button"
                                   className="table-icon-btn danger"
@@ -3163,7 +3241,8 @@ export default function StaffDashboard() {
                 {editingStaffId ? "Edit staff" : "Add staff"}
               </h2>
               <p className="muted" style={{ margin: "0.35rem 0 0", fontSize: "0.88rem" }}>
-                Waiters can sign in at /staff/login and appear in the table waiter list.
+                Waiters can sign in at /staff/login. If someone forgets their password, use the key
+                icon to set a new one without the old password.
               </p>
               <div className="team-form-grid">
                 <NeoInput
@@ -3195,6 +3274,7 @@ export default function StaffDashboard() {
                   <option value="waiter">Waiter</option>
                   <option value="reception">Reception</option>
                   <option value="kitchen">Kitchen</option>
+                  {user.role === "super_admin" && <option value="owner">Owner</option>}
                 </NeoSelect>
               </div>
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -3210,69 +3290,111 @@ export default function StaffDashboard() {
             )}
             {staffNotice && <p className="order-notice">{staffNotice}</p>}
 
-            <section className="staff-list-board">
-              {dash.staff.map((s: StaffUser & { active?: boolean }) => (
-                <article
-                  key={s.id}
-                  className={clsx(
-                    "team-member-card",
-                    s.active === false && "is-inactive",
-                    staffFormOpen && editingStaffId === s.id && "is-editing",
-                  )}
-                >
-                  <div>
-                    <strong>{s.name}</strong>
-                    <div className="muted" style={{ fontSize: "0.82rem" }}>{s.email}</div>
-                    <div style={{ display: "flex", gap: 6, marginTop: 8, flexWrap: "wrap" }}>
-                      <span className="neo-badge neo-badge-ink">{s.role}</span>
-                      <span className={clsx("neo-badge", s.active === false ? "neo-badge-rose" : "neo-badge-mint")}>
-                        {s.active === false ? "Inactive" : "Active"}
-                      </span>
-                    </div>
-                  </div>
-                  {s.role !== "owner" && (
-                    <div className="team-member-actions">
-                      <button
-                        type="button"
-                        className={clsx(
-                          "table-icon-btn",
-                          staffFormOpen && editingStaffId === s.id && "is-on",
-                        )}
-                        aria-label={`Edit ${s.name}`}
-                        title="Edit staff"
-                        onClick={() => beginEditStaff(s)}
-                      >
-                        <Pencil size={15} />
-                      </button>
-                      {staffFormOpen && editingStaffId === s.id && (
-                        <button
-                          type="button"
-                          className="table-icon-btn danger"
-                          aria-label={`Delete ${s.name}`}
-                          title="Delete staff"
-                          onClick={() => removeStaffMember(s.id, s.name)}
+            {(
+              [
+                { role: "owner" as const, title: "Owners" },
+                { role: "reception" as const, title: "Reception" },
+                { role: "waiter" as const, title: "Waiters" },
+                { role: "kitchen" as const, title: "Kitchen" },
+              ] as const
+            ).map((section) => {
+              const members = (dash.staff as (StaffUser & { active?: boolean })[]).filter(
+                (s) => s.role === section.role,
+              );
+              return (
+                <section key={section.role} className="team-role-section">
+                  <header className="team-role-heading">
+                    <h2>{section.title}</h2>
+                    <span className="muted">{members.length}</span>
+                  </header>
+                  {members.length === 0 ? (
+                    <p className="muted team-role-empty">No one in this role yet.</p>
+                  ) : (
+                    <div className="staff-list-board">
+                      {members.map((s) => (
+                        <article
+                          key={s.id}
+                          className={clsx(
+                            "team-member-card",
+                            s.active === false && "is-inactive",
+                            staffFormOpen && editingStaffId === s.id && "is-editing",
+                          )}
                         >
-                          <Trash2 size={15} />
-                        </button>
-                      )}
-                      <NeoButton
-                        variant={s.active === false ? "primary" : "ghost"}
-                        className="btn-sm"
-                        onClick={() =>
-                          action({
-                            action: "staff_set_active",
-                            staffId: s.id,
-                            active: s.active === false,
-                          })
-                        }
-                      >
-                        {s.active === false ? "Activate" : "Deactivate"}
-                      </NeoButton>
+                          <div>
+                            <strong>{s.name}</strong>
+                            <div className="muted" style={{ fontSize: "0.82rem" }}>
+                              {s.email}
+                            </div>
+                            <div style={{ display: "flex", gap: 6, marginTop: 8, flexWrap: "wrap" }}>
+                              <span className="neo-badge neo-badge-ink">
+                                {staffRoleLabel(s.role)}
+                              </span>
+                              <span
+                                className={clsx(
+                                  "neo-badge",
+                                  s.active === false ? "neo-badge-rose" : "neo-badge-mint",
+                                )}
+                              >
+                                {s.active === false ? "Inactive" : "Active"}
+                              </span>
+                            </div>
+                          </div>
+                          {(user.role === "super_admin" || s.role !== "owner") && (
+                            <div className="team-member-actions">
+                              <button
+                                type="button"
+                                className={clsx(
+                                  "table-icon-btn",
+                                  staffFormOpen && editingStaffId === s.id && "is-on",
+                                )}
+                                aria-label={`Edit ${s.name}`}
+                                title="Edit staff"
+                                onClick={() => beginEditStaff(s)}
+                              >
+                                <Pencil size={15} />
+                              </button>
+                              <button
+                                type="button"
+                                className="table-icon-btn"
+                                aria-label={`Reset password for ${s.name}`}
+                                title="Reset password"
+                                onClick={() => openResetPassword(s)}
+                              >
+                                <KeyRound size={15} />
+                              </button>
+                              {staffFormOpen && editingStaffId === s.id && (
+                                <button
+                                  type="button"
+                                  className="table-icon-btn danger"
+                                  aria-label={`Delete ${s.name}`}
+                                  title="Delete staff"
+                                  onClick={() => removeStaffMember(s.id, s.name)}
+                                >
+                                  <Trash2 size={15} />
+                                </button>
+                              )}
+                              <NeoButton
+                                variant={s.active === false ? "primary" : "ghost"}
+                                className="btn-sm"
+                                onClick={() =>
+                                  action({
+                                    action: "staff_set_active",
+                                    staffId: s.id,
+                                    active: s.active === false,
+                                  })
+                                }
+                              >
+                                {s.active === false ? "Activate" : "Deactivate"}
+                              </NeoButton>
+                            </div>
+                          )}
+                        </article>
+                      ))}
                     </div>
                   )}
-                </article>
-              ))}
-            </section>
+                </section>
+              );
+            })}
           </div>
         )}
 
@@ -3730,7 +3852,7 @@ export default function StaffDashboard() {
           }}
         />
       )}
-      {deskOrder && (user.role === "owner" || user.role === "reception") && cafeAcceptingOrders && (
+      {deskOrder && (isCafeAdmin(user.role) || user.role === "reception") && cafeAcceptingOrders && (
         <TakeOrderSheet
           tableId="online"
           tableLabel={deskOrder === "takeaway" ? "Takeaway" : deskOrder === "swiggy" ? "Swiggy" : "Zomato"}
@@ -3758,35 +3880,124 @@ export default function StaffDashboard() {
             onClick={(e) => e.stopPropagation()}
           >
             <h2 id="account-title">Your password</h2>
-            <p>Use the password you sign in with today. The owner can also set a new one from Team.</p>
-            <PasswordInput
-              label="Current password"
-              value={currentPassword}
-              autoComplete="current-password"
-              onChange={(e) => setCurrentPassword(e.target.value)}
-            />
+            <p>
+              {forgotCurrentPassword
+                ? "Set a new sign-in password. You won’t need the old one."
+                : "Enter your current password, then choose a new one."}
+            </p>
+            {!forgotCurrentPassword && (
+              <PasswordInput
+                label="Current password"
+                value={currentPassword}
+                autoComplete="current-password"
+                onChange={(e) => setCurrentPassword(e.target.value)}
+              />
+            )}
             <PasswordInput
               label="New password"
               value={nextPassword}
               autoComplete="new-password"
               onChange={(e) => setNextPassword(e.target.value)}
             />
+            <button
+              type="button"
+              className="muted"
+              style={{
+                background: "none",
+                border: 0,
+                padding: 0,
+                textAlign: "left",
+                cursor: "pointer",
+                fontSize: "0.85rem",
+                textDecoration: "underline",
+              }}
+              onClick={() => {
+                setForgotCurrentPassword((v) => !v);
+                setCurrentPassword("");
+                setPasswordErr("");
+                setPasswordMsg("");
+              }}
+            >
+              {forgotCurrentPassword
+                ? "I remember my current password"
+                : "I forgot my current password"}
+            </button>
             {passwordErr && <p className="staff-confirm-error">{passwordErr}</p>}
             {passwordMsg && <p className="form-success-line">{passwordMsg}</p>}
-            {user.role === "owner" && (
+            {isCafeAdmin(user.role) && (
               <NeoButton variant="ghost" onClick={() => void downloadBackup()}>
                 <Download size={15} /> Download backup
               </NeoButton>
             )}
             <div className="staff-confirm-actions">
-              <NeoButton variant="ghost" onClick={() => setAccountOpen(false)} disabled={passwordBusy}>
+              <NeoButton
+                variant="ghost"
+                onClick={() => {
+                  setAccountOpen(false);
+                  setForgotCurrentPassword(false);
+                  setCurrentPassword("");
+                  setNextPassword("");
+                }}
+                disabled={passwordBusy}
+              >
                 Close
               </NeoButton>
               <NeoButton
                 onClick={() => void savePassword()}
-                disabled={passwordBusy || currentPassword.length < 1 || nextPassword.length < 6}
+                disabled={
+                  passwordBusy ||
+                  nextPassword.length < 6 ||
+                  (!forgotCurrentPassword && currentPassword.length < 1)
+                }
               >
-                {passwordBusy ? "Saving…" : "Update password"}
+                {passwordBusy ? "Saving…" : forgotCurrentPassword ? "Set new password" : "Update password"}
+              </NeoButton>
+            </div>
+          </div>
+        </div>
+      )}
+      {resetStaff && (
+        <div className="staff-confirm-backdrop" onClick={closeResetPassword} role="presentation">
+          <div
+            className="staff-confirm"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="reset-password-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 id="reset-password-title">Reset password</h2>
+            <p>
+              Set a new password for <strong>{resetStaff.name}</strong>. They can sign in with it
+              right away — the old password is not needed.
+            </p>
+            <PasswordInput
+              label="New password"
+              value={resetPassword}
+              autoComplete="new-password"
+              onChange={(e) => setResetPassword(e.target.value)}
+              placeholder="At least 6 characters"
+            />
+            <PasswordInput
+              label="Confirm new password"
+              value={resetPasswordConfirm}
+              autoComplete="new-password"
+              onChange={(e) => setResetPasswordConfirm(e.target.value)}
+            />
+            {resetErr && <p className="staff-confirm-error">{resetErr}</p>}
+            {resetMsg && <p className="form-success-line">{resetMsg}</p>}
+            <div className="staff-confirm-actions">
+              <NeoButton variant="ghost" onClick={closeResetPassword} disabled={resetBusy}>
+                Close
+              </NeoButton>
+              <NeoButton
+                onClick={() => void saveResetPassword()}
+                disabled={
+                  resetBusy ||
+                  resetPassword.length < 6 ||
+                  resetPasswordConfirm.length < 6
+                }
+              >
+                {resetBusy ? "Saving…" : "Set new password"}
               </NeoButton>
             </div>
           </div>

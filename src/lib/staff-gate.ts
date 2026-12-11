@@ -14,11 +14,11 @@ export type StaffToken = {
   exp: number;
 };
 
-const OWNER = new Set<StaffRole>(["owner"]);
-const DESK = new Set<StaffRole>(["owner", "reception"]);
-const FLOOR = new Set<StaffRole>(["owner", "reception", "waiter"]);
-const KITCHEN = new Set<StaffRole>(["owner", "reception", "kitchen"]);
-const ANY = new Set<StaffRole>(["owner", "reception", "waiter", "kitchen"]);
+const OWNER = new Set<StaffRole>(["super_admin", "owner"]);
+const DESK = new Set<StaffRole>(["super_admin", "owner", "reception"]);
+const FLOOR = new Set<StaffRole>(["super_admin", "owner", "reception", "waiter"]);
+const KITCHEN = new Set<StaffRole>(["super_admin", "owner", "reception", "kitchen"]);
+const ANY = new Set<StaffRole>(["super_admin", "owner", "reception", "waiter", "kitchen"]);
 
 const PUBLIC_ACTIONS = new Set([
   "reservation_create",

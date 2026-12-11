@@ -321,7 +321,9 @@ export async function POST(req: NextRequest) {
         await deleteTable(body.tableId, actor);
         return NextResponse.json({ ok: true });
       case "staff_change_password":
-        await changeOwnPassword(actor, body.currentPassword, body.password);
+        await changeOwnPassword(actor, body.currentPassword, body.password, {
+          forgotCurrent: Boolean(body.forgotCurrent),
+        });
         return NextResponse.json({ ok: true });
       case "export_backup": {
         const store = await getStore();
@@ -329,7 +331,9 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({
           exportedAt: new Date().toISOString(),
           ...rest,
-          staff: staff.map(({ password: _password, ...member }) => member),
+          staff: staff
+            .filter((member) => member.role !== "super_admin")
+            .map(({ password: _password, ...member }) => member),
         });
       }
       default:

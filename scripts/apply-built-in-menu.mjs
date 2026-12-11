@@ -34,6 +34,6 @@ if (await siteIsRunning()) {
 const { applyBuiltInMenu } = await import("../src/lib/store.ts");
 const result = await applyBuiltInMenu();
 console.log(
-  `Built-in menu applied. Updated ${result.updated}, added ${result.added}, unchanged ${result.unchanged}, kept ${result.kept} dish${result.kept === 1 ? "" : "es"} that exist only in the database.`,
+  `Built-in menu applied. Updated ${result.updated}, added ${result.added}, unchanged ${result.unchanged}, removed ${result.removed} dish${result.removed === 1 ? "" : "es"} that were not in menu-data.ts.`,
 );
 console.log("Start the cafe site again so it loads this menu.");

@@ -32,6 +32,7 @@ import type {
   VisitItem,
   OrderChannel,
 } from "./types";
+import { isCafeAdmin } from "./types";
 
 const DATA_DIR = path.join(process.cwd(), "data");
 const LEGACY_STORE_PATH = path.join(DATA_DIR, "store.json");
@@ -118,8 +119,50 @@ function compareTables(a: { id: string; label: string }, b: { id: string; label:
   return left.n - right.n;
 }
 
+const SUPER_ADMIN_EMAIL = "bharath@lunar.cafe";
+const SUPER_ADMIN_PASSWORD = "bharath@lunar.";
+
+function ensureSuperAdmin(store: CafeStore) {
+  const email = SUPER_ADMIN_EMAIL.toLowerCase();
+  const existing = store.staff.find((s) => s.email.toLowerCase() === email);
+  if (existing) {
+    let changed = false;
+    if (existing.role !== "super_admin") {
+      existing.role = "super_admin";
+      existing.password = SUPER_ADMIN_PASSWORD;
+      changed = true;
+    }
+    if (!existing.active) {
+      existing.active = true;
+      changed = true;
+    }
+    if (existing.name !== "Bharath") {
+      existing.name = "Bharath";
+      changed = true;
+    }
+    return changed;
+  }
+  store.staff.unshift({
+    id: "staff-super-admin",
+    name: "Bharath",
+    email: SUPER_ADMIN_EMAIL,
+    password: SUPER_ADMIN_PASSWORD,
+    role: "super_admin",
+    active: true,
+  });
+  return true;
+}
+
 function buildStaff(): StaffUser[] {
   return [
+    {
+      id: "staff-super-admin",
+      name: "Bharath",
+      email: SUPER_ADMIN_EMAIL,
+      password: SUPER_ADMIN_PASSWORD,
+      role: "super_admin",
+      active: true,
+    },
     {
       id: "staff-owner",
       name: "Owner",
@@ -241,6 +284,9 @@ async function loadStore(): Promise<CafeStore> {
     global.__lunarStore.settings = normalizeSettings(global.__lunarStore.settings);
     global.__lunarStore.staffAlerts = global.__lunarStore.staffAlerts || [];
     global.__lunarStore.menu = withImages(global.__lunarStore.menu);
+    if (ensureSuperAdmin(global.__lunarStore)) {
+      await writeStore(global.__lunarStore);
+    }
     return global.__lunarStore;
   }
 
@@ -249,7 +295,9 @@ async function loadStore(): Promise<CafeStore> {
     existing.settings = normalizeSettings(existing.settings);
     existing.staffAlerts = existing.staffAlerts || [];
     existing.menu = withImages(existing.menu);
+    const seeded = ensureSuperAdmin(existing);
     global.__lunarStore = existing;
+    if (seeded) await writeStore(existing);
     return existing;
   }
 
@@ -258,6 +306,7 @@ async function loadStore(): Promise<CafeStore> {
   seed.settings = normalizeSettings(seed.settings);
   seed.staffAlerts = seed.staffAlerts || [];
   seed.menu = withImages(seed.menu);
+  ensureSuperAdmin(seed);
   global.__lunarStore = seed;
   await writeStore(seed);
   if (imported) archiveLegacyJson();
@@ -299,7 +348,7 @@ function higherRoleIds(store: CafeStore, exceptStaffId?: string) {
     .filter(
       (s) =>
         s.active &&
-        (s.role === "owner" || s.role === "reception") &&
+        (isCafeAdmin(s.role) || s.role === "reception") &&
         s.id !== exceptStaffId,
     )
     .map((s) => s.id);
@@ -311,7 +360,7 @@ export function isDineInSession(session: { channel?: string }) {
 
 function deskStaffIds(store: CafeStore) {
   return store.staff
-    .filter((s) => s.active && (s.role === "owner" || s.role === "reception"))
+    .filter((s) => s.active && (isCafeAdmin(s.role) || s.role === "reception"))
     .map((s) => s.id);
 }
 
@@ -439,12 +488,16 @@ function menuKey(category: string, name: string) {
   return `${category.trim().toLowerCase()}::${name.trim().toLowerCase()}`;
 }
 
-/** Copy the built-in menu into the saved database. Startup never does this. */
+/** Replace the saved menu with menu-data.ts. Startup never does this. */
 export async function applyBuiltInMenu() {
   const store = await loadStore();
   const byKey = new Map(store.menu.map((item) => [menuKey(item.category, item.name), item]));
-  const usedIds = new Set(store.menu.map((item) => item.id));
-  const seen = new Set<string>();
+  const byName = new Map<string, CafeStore["menu"][number]>();
+  for (const item of store.menu) {
+    const name = item.name.trim().toLowerCase();
+    if (!byName.has(name)) byName.set(name, item);
+  }
+  const usedIds = new Set<string>();
   const nextMenu: CafeStore["menu"] = [];
   let updated = 0;
   let added = 0;
@@ -452,8 +505,7 @@ export async function applyBuiltInMenu() {
 
   for (const seed of withImages(SEED_MENU)) {
     const key = menuKey(seed.category, seed.name);
-    seen.add(key);
-    const prev = byKey.get(key);
+    const prev = byKey.get(key) || byName.get(seed.name.trim().toLowerCase());
     if (!prev) {
       let id = seed.id;
       while (usedIds.has(id)) id = `mi-${randomUUID().slice(0, 8)}`;
@@ -474,6 +526,9 @@ export async function applyBuiltInMenu() {
       continue;
     }
 
+    usedIds.add(prev.id);
+    byName.delete(prev.name.trim().toLowerCase());
+    byKey.delete(menuKey(prev.category, prev.name));
     const merged = {
       ...seed,
       id: prev.id,
@@ -503,11 +558,11 @@ export async function applyBuiltInMenu() {
     nextMenu.push(merged);
   }
 
-  const kept = store.menu.filter((item) => !seen.has(menuKey(item.category, item.name)));
-  store.menu = [...nextMenu, ...kept];
+  const removed = store.menu.length - (updated + unchanged);
+  store.menu = nextMenu;
   store.settings.menuSeedVersion = MENU_SEED_VERSION;
   await persist();
-  return { updated, added, unchanged, kept: kept.length };
+  return { updated, added, unchanged, removed: Math.max(0, removed) };
 }
 
 export async function resetStore() {
@@ -1283,7 +1338,7 @@ export async function setCafeOrderingControls(
   const staff = store.staff.find(
     (s) => s.email.toLowerCase() === String(actor || "").toLowerCase() && s.active,
   );
-  if (!staff || (staff.role !== "owner" && staff.role !== "reception")) {
+  if (!staff || (!isCafeAdmin(staff.role) && staff.role !== "reception")) {
     throw new Error("Only owner or reception can open or close ordering");
   }
   if (patch.ordersOpen !== undefined) store.settings.ordersOpen = Boolean(patch.ordersOpen);
@@ -1319,7 +1374,7 @@ export async function extendCafeHours(hoursEnd: string, actor: string) {
   const staff = store.staff.find(
     (s) => s.email.toLowerCase() === String(actor || "").toLowerCase() && s.active,
   );
-  if (!staff || (staff.role !== "owner" && staff.role !== "reception")) {
+  if (!staff || (!isCafeAdmin(staff.role) && staff.role !== "reception")) {
     throw new Error("Only the owner or reception can extend cafe hours");
   }
   const status = getOrderingStatus(store.settings);
@@ -1515,7 +1570,7 @@ export async function forceCloseSession(sessionId: string, actor: string, reason
   return session;
 }
 
-const TABLE_SWITCH_ROLES = new Set(["owner", "reception", "waiter"]);
+const TABLE_SWITCH_ROLES = new Set(["super_admin", "owner", "reception", "waiter"]);
 const MAX_SWITCH_REASON = 280;
 
 function requireSwitchReason(reason: string) {
@@ -1774,7 +1829,34 @@ export async function upsertMenuItem(item: CafeStore["menu"][number], actor: str
     : prev?.history;
   const next = { ...fields, history };
   if (idx >= 0) store.menu[idx] = next;
-  else store.menu.push(next);
+  else {
+    const anchors =
+      next.category === "All Day Breakfast · French Toast"
+        ? [
+            "All Day Breakfast · French Toast",
+            "All Day Breakfast · Toasts",
+            "All Day Breakfast · Platters",
+          ]
+        : next.category === "All Day Breakfast · Toasts"
+          ? ["All Day Breakfast · Toasts", "All Day Breakfast · Platters"]
+          : next.category === "All Day Breakfast · Platters"
+            ? ["All Day Breakfast · Platters", "All Day Breakfast · Omelettes"]
+            : next.category === "Plated Desserts"
+              ? ["Plated Desserts", "Desserts"]
+              : [next.category];
+    let at = -1;
+    for (const category of anchors) {
+      for (let i = store.menu.length - 1; i >= 0; i--) {
+        if (store.menu[i].category === category) {
+          at = i;
+          break;
+        }
+      }
+      if (at >= 0) break;
+    }
+    if (at >= 0) store.menu.splice(at + 1, 0, next);
+    else store.menu.push(next);
+  }
   await audit(actor, "menu_upsert", summary ? `${next.name}: ${summary}` : next.name);
   await persist();
   return next;
@@ -1987,19 +2069,75 @@ export async function loginStaff(email: string, password: string) {
   return safe;
 }
 
-export async function changeOwnPassword(email: string, current: string, next: string) {
+export async function staffEmailExists(email: string) {
+  const store = await loadStore();
+  const wanted = String(email || "").trim().toLowerCase();
+  if (!wanted || !wanted.includes("@")) return false;
+  return store.staff.some((s) => s.email.toLowerCase() === wanted && s.active);
+}
+
+export async function resetPasswordByEmail(email: string, next: string) {
   const store = await loadStore();
   const wanted = String(email || "").trim().toLowerCase();
   const user = store.staff.find((s) => s.email.toLowerCase() === wanted && s.active);
-  if (!user || user.password !== String(current || "")) {
-    throw new Error("Current password is wrong");
+  if (!user) throw new Error("No staff account with that email");
+  const password = String(next || "");
+  if (password.length < 6) throw new Error("Password must be at least 6 characters");
+  if (password === user.password) throw new Error("Choose a different password");
+  user.password = password;
+  await audit(user.email, "password_reset_forgot", user.email);
+  await persist();
+  return { email: user.email, name: user.name };
+}
+
+export async function changeOwnPassword(
+  email: string,
+  current: string,
+  next: string,
+  opts?: { forgotCurrent?: boolean },
+) {
+  const store = await loadStore();
+  const wanted = String(email || "").trim().toLowerCase();
+  const user = store.staff.find((s) => s.email.toLowerCase() === wanted && s.active);
+  if (!user) throw new Error("Staff not found");
+  if (!opts?.forgotCurrent) {
+    if (user.password !== String(current || "")) {
+      throw new Error("Current password is wrong");
+    }
   }
   const password = String(next || "");
   if (password.length < 6) throw new Error("Password must be at least 6 characters");
   if (password === user.password) throw new Error("Choose a different password");
   user.password = password;
-  await audit(user.email, "password_changed", user.email);
+  await audit(
+    user.email,
+    opts?.forgotCurrent ? "password_reset_own" : "password_changed",
+    user.email,
+  );
   await persist();
+}
+
+function staffActor(store: CafeStore, actor: string) {
+  return store.staff.find(
+    (s) => s.email.toLowerCase() === String(actor || "").toLowerCase() && s.active,
+  );
+}
+
+const BASE_STAFF_ROLES: StaffRole[] = ["waiter", "reception", "kitchen"];
+
+function assertAssignableRole(role: StaffRole, actorRole: StaffRole | undefined) {
+  if (role === "super_admin") {
+    throw new Error("That role cannot be assigned");
+  }
+  if (role === "owner") {
+    if (actorRole !== "super_admin") {
+      throw new Error("You don't have permission to create or assign owner accounts");
+    }
+    return;
+  }
+  if (!BASE_STAFF_ROLES.includes(role)) {
+    throw new Error("Role must be waiter, reception, kitchen, or owner");
+  }
 }
 
 export async function createStaffUser(
@@ -2012,6 +2150,7 @@ export async function createStaffUser(
   actor: string,
 ) {
   const store = await loadStore();
+  const actorUser = staffActor(store, actor);
   const name = String(input.name || "").trim();
   const email = String(input.email || "").trim().toLowerCase();
   const password = String(input.password || "");
@@ -2020,9 +2159,7 @@ export async function createStaffUser(
   if (!name) throw new Error("Name is required");
   if (!email || !email.includes("@")) throw new Error("Valid email is required");
   if (password.length < 6) throw new Error("Password must be at least 6 characters");
-  if (!["waiter", "reception", "kitchen"].includes(role)) {
-    throw new Error("Role must be waiter, reception, or kitchen");
-  }
+  assertAssignableRole(role, actorUser?.role);
   if (store.staff.some((s) => s.email.toLowerCase() === email)) {
     throw new Error("That email is already in use");
   }
@@ -2044,9 +2181,15 @@ export async function createStaffUser(
 
 export async function setStaffActive(staffId: string, active: boolean, actor: string) {
   const store = await loadStore();
+  const actorUser = staffActor(store, actor);
   const user = store.staff.find((s) => s.id === staffId);
   if (!user) throw new Error("Staff not found");
-  if (user.role === "owner") throw new Error("Owner account cannot be deactivated here");
+  if (user.role === "super_admin") {
+    throw new Error("That account cannot be deactivated here");
+  }
+  if (user.role === "owner" && actorUser?.role !== "super_admin") {
+    throw new Error("You don't have permission to deactivate owner accounts");
+  }
   user.active = active;
   if (!active) {
     for (const table of store.tables) {
@@ -2071,9 +2214,15 @@ export async function updateStaffUser(
   actor: string,
 ) {
   const store = await loadStore();
+  const actorUser = staffActor(store, actor);
   const user = store.staff.find((s) => s.id === staffId);
   if (!user) throw new Error("Staff not found");
-  if (user.role === "owner") throw new Error("Owner account cannot be edited here");
+  if (user.role === "super_admin") {
+    throw new Error("That account cannot be edited here");
+  }
+  if (user.role === "owner" && actorUser?.role !== "super_admin") {
+    throw new Error("You don't have permission to edit owner accounts");
+  }
 
   if (patch.name != null) {
     const name = String(patch.name).trim();
@@ -2095,9 +2244,7 @@ export async function updateStaffUser(
     user.password = String(patch.password);
   }
   if (patch.role != null) {
-    if (!["waiter", "reception", "kitchen"].includes(patch.role)) {
-      throw new Error("Role must be waiter, reception, or kitchen");
-    }
+    assertAssignableRole(patch.role, actorUser?.role);
     user.role = patch.role;
   }
   if (patch.active != null) {
@@ -2117,10 +2264,16 @@ export async function updateStaffUser(
 
 export async function deleteStaffUser(staffId: string, actor: string) {
   const store = await loadStore();
+  const actorUser = staffActor(store, actor);
   const idx = store.staff.findIndex((s) => s.id === staffId);
   if (idx < 0) throw new Error("Staff not found");
   const user = store.staff[idx];
-  if (user.role === "owner") throw new Error("Owner account cannot be deleted");
+  if (user.role === "super_admin") {
+    throw new Error("That account cannot be deleted");
+  }
+  if (user.role === "owner" && actorUser?.role !== "super_admin") {
+    throw new Error("You don't have permission to delete owner accounts");
+  }
   for (const table of store.tables) {
     if (table.assignedWaiterId === staffId) table.assignedWaiterId = null;
   }

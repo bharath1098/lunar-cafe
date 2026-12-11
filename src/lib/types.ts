@@ -1,4 +1,19 @@
-export type StaffRole = "owner" | "reception" | "waiter" | "kitchen";
+export type StaffRole = "super_admin" | "owner" | "reception" | "waiter" | "kitchen";
+
+/** Owner-level access: full cafe admin, including menu/team/stats. */
+export function isCafeAdmin(role: StaffRole) {
+  return role === "super_admin" || role === "owner";
+}
+
+/** Public role label — never exposes super_admin. */
+export function staffRoleLabel(role: StaffRole) {
+  if (role === "super_admin") return "Owner";
+  if (role === "owner") return "Owner";
+  if (role === "reception") return "Reception";
+  if (role === "waiter") return "Waiter";
+  if (role === "kitchen") return "Kitchen";
+  return "Staff";
+}
 
 export type TableSection = "indoor" | "outdoor";
 
